@@ -62,7 +62,7 @@ def build(root, out, pin, layout, review):
         encode(
             {
                 "parser": 2,
-                "card": 3,
+                "card": 4,
                 "review": review,
                 "source": {k: v for k, v in pin.items() if k != "index"},
             }

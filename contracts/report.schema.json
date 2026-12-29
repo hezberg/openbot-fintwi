@@ -6,7 +6,12 @@
   "document":{"type":"string","pattern":"^[a-f0-9]{64}$"},
   "label":{"type":"string"},
   "authors":{"type":"array","items":{"type":"string"}},
-  "pages":{"type":"array","minItems":1,"items":{"type":"object","required":["number","status","text"]}},
+  "pages":{"type":"array","minItems":1,"items":{"type":"object","required":["number","status","text","parts","checks","links"],
+    "properties":{
+      "parts":{"type":"array","items":{"type":"array","minItems":3,"maxItems":3,"items":[{"type":"integer"},{"type":"string"},{"type":"boolean"}]}},
+      "checks":{"type":"array","items":{"type":"object","required":["block","row","label","components","reported"]}},
+      "links":{"type":"array","items":{"type":"object","required":["page","block","current_block"]}}
+    }}},
   "metrics":{"type":"array","items":{"type":"object","required":["page","metric","value","area","subject","unit","period","basis","currency","evidence"]}},
   "figures":{"type":"array","items":{"type":"object","required":["page","path","mode","block","values","sha256"]}},
   "summary":{"type":"array","items":{"type":"object","required":["page","text","quote"]}}

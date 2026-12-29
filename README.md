@@ -91,3 +91,12 @@ export PYTHONPATH="$PWD/src"
 同版程序可用 fintwi.integrity.activate(root, document, revision) 恢复已校验的归档版本，随后另建同一授权范围的索引，复查后由管理员切换。root 使用绝对 Path，后两项为文档和版本指纹。
 
 查询结果的 warnings 包含页面异常和表格 OCR 提醒。verified 为 false 的内容只供核查。受信调用方用 fintwi.search.authorized_image(root, index, document, page, name) 读取命中页的图片字节，未授权返回 None。root 和 index 必须由管理员固定，调用方不得自行传入路径。不能直接共享归档目录。
+
+### 按证据定位的搜索
+
+本分支变更了卡片和 SQLite 格式。用上面的 build 与 rebuild 命令在独立目录重建，保留旧版程序及索引供回退。不要直接用新查询程序打开旧索引。
+
+- 原文保留在 text。parts 按阅读顺序保存块号、文字、是否表格。搜索额外识别转义百分号、全角百分号及百分比公式。仅当列名明确提供百分比单位时，为纯数字单元格添加百分比检索形式。只搜数字仍为字面搜索。
+- matches 列出同页不同出处。block 沿用原 OCR 从 0 开始的编号。Markdown 表格内 row 从首条数据行算 1，column 从左侧第一列算 1。label、heading、raw 保留行首、列头和原单元格。普通段落 excerpt 是便于定位的规范化片段，引用时回看原件。跨块短语可能仅有页级命中。
+- related_tables 仅列授权范围内的相邻续表候选。需要英文编号标题、连续分段和相同列头。checks 列出明确同单位、末列标有 total、分项均为数字的行中可能的加总不一致。舍入和非加总口径也会触发，不能据此自动改数。提示与关联均为页级结果。
+- 增补两类英文首页格式的机构、日期与署名提取，未识别时继续保留缺失状态。所有命中都需要核查，页级指标不能直接当作命中单元格的属性。

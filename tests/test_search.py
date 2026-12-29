@@ -114,3 +114,20 @@ class Search(unittest.TestCase):
             rebuild(self.base, self.index, {})
             self.assertFalse(search(self.index, "Sample"))
             self.assertEqual(db.execute("SELECT count(*) FROM pages").fetchone(), (1,))
+
+    def test_scoped_table_and_formula(self):
+        t = "| Name | Percent |\n|---|---|\n| A | 2.7 |\n| B | 12.7 |"
+        note = r"约 $10\%$"
+        self.data["pages"][0].update(text=t+"\n"+note, parts=[[5,t,True],[6,note,False]],
+                                     links=[dict(page=2,block=1,current_block=5)])
+        self.report.write_text(json.dumps(self.data))
+        seal(self.report.parent, self.rev)
+        rebuild(self.base, self.index, self.scope)
+        hit, = search(self.index,"2.7%")
+        self.assertEqual([m["label"] for m in hit["matches"]], ["A"])
+        self.assertFalse(hit["related_tables"])
+        self.assertFalse(search(self.index,"7%"))
+        for term in ("约10%", "10％", note):
+            self.assertEqual(search(self.index,term)[0]["matches"][0]["block"],6)
+        rebuild(self.base, self.index, {self.key:[1,2]})
+        self.assertEqual(search(self.index,"2.7%")[0]["related_tables"][0]["page"],2)

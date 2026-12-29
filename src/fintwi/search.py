@@ -14,10 +14,11 @@ from .registry import locked_directory
 from .metrics import metrics as extract_metrics
 from .integrity import validated
 from .source import read_stable
+from .evidence import normalize, searchable, locate, PERCENT
 
 DDL = """
 CREATE TABLE pages(doc TEXT, rev TEXT, n INTEGER, title TEXT, institution TEXT,
- published TEXT, status TEXT, body TEXT, folded TEXT, figures TEXT, metrics TEXT, warnings TEXT,
+ published TEXT, status TEXT, body TEXT, folded TEXT, figures TEXT, metrics TEXT, warnings TEXT, evidence TEXT,
  UNIQUE(doc,n));
 CREATE VIRTUAL TABLE words USING fts5(folded,tokenize='trigram');
 """
@@ -76,6 +77,11 @@ def records(root, scope):
                     and m["subject"] in p["text"]
                 ):
                     metrics.append(m)
+            parts = p.get("parts") or [[None, p["text"], False]]
+            links = [link for link in p.get("links", [])
+                     if link["page"] in allowed and
+                     (not partial or pages[link["page"]-1]["status"] != "review")]
+            checks = p.get("checks", [])
             yield (
                 doc,
                 revision,
@@ -83,12 +89,13 @@ def records(root, scope):
                 *meta,
                 p["status"],
                 p["text"],
-                p["text"].casefold(),
+                searchable(p["text"], parts),
                 json.dumps(figures),
                 json.dumps(metrics, ensure_ascii=False),
                 json.dumps(p.get("warnings", []) + (
                     ["unverified_table_ocr"] if p.get("table_blocks") else []
-                )),
+                ) + (["component_total_mismatch"] if checks else [])),
+                json.dumps([parts, links, checks], ensure_ascii=False),
             )
 
 
@@ -104,7 +111,7 @@ def rebuild(root, index, scope):
         with closing(sqlite3.connect(tmp)) as db:
             db.executescript(DDL)
             db.executemany(
-                "INSERT INTO pages VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", records(root, scope)
+                "INSERT INTO pages VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", records(root, scope)
             )
             db.execute("INSERT INTO words(rowid,folded) SELECT rowid,folded FROM pages")
             db.execute("INSERT INTO words(words) VALUES('integrity-check')")
@@ -171,7 +178,7 @@ def search(
         for term in group:
             if not isinstance(term, str) or not term.strip() or "\x00" in term:
                 raise ValueError("empty_term")
-            term = term.casefold()
+            term = normalize(term)
             terms.append(term)
             if len(term) < 3:
                 alternatives.append("instr(folded,?)>0")
@@ -199,8 +206,20 @@ def search(
             ]
             if metric and not numbers:
                 continue
-            positions = [row["folded"].find(t) for t in terms]
-            pos = min(i for i in positions if i >= 0)
+            parts, links, checks = json.loads(row["evidence"])
+            matches = locate(parts, terms)
+            found = {m["term"] for m in matches}
+            if any(all(PERCENT.fullmatch(normalize(t)) and normalize(t) not in found
+                       for t in group) for group in groups):
+                continue
+            positions = [row["body"].casefold().find(t) for t in terms]
+            pos = min((i for i in positions if i >= 0), default=0)
+            snippet = row["body"][max(0, pos - 85) : pos + 175]
+            if matches and "row" in matches[0]:
+                first = matches[0]
+                snippet = " | ".join([first["label"], first["heading"], first["raw"]])
+            elif matches and all(i < 0 for i in positions):
+                snippet = matches[0]["excerpt"]
             hits.append(
                 {
                     "document": row["doc"],
@@ -212,7 +231,10 @@ def search(
                     "status": row["status"],
                     "verified": False,
                     "warnings": json.loads(row["warnings"]),
-                    "snippet": row["body"][max(0, pos - 85) : pos + 175],
+                    "snippet": snippet,
+                    "matches": matches,
+                    "related_tables": links,
+                    "checks": checks,
                     "figures": json.loads(row["figures"]),
                     "metrics": numbers,
                 }

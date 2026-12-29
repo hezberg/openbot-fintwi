@@ -8,6 +8,7 @@ import pymupdf
 
 from .registry import encode
 from .metrics import metrics
+from .evidence import continuation, discrepancies
 
 
 def safe(text):
@@ -27,6 +28,33 @@ def metadata(blocks):
         except ValueError:
             pass
     authors = []
+    if len(parts) == 3 and parts[1] == "Global Markets Research":
+        try:
+            date = datetime.strptime(parts[2], "%d %B %Y").date().isoformat()
+            institution, stamp = parts[0].title(), parts[2]
+        except ValueError:
+            pass
+        for i, b in enumerate(blocks[:-1]):
+            name = re.fullmatch(r"\*\*([^*\n]+) - [A-Z]+\*\*", b.get("md", ""))
+            if name and "@" in blocks[i+1].get("md", ""):
+                authors.append(name[1])
+    if parts[-1] == "Citi Research":
+        institution = "Citi"
+        for b in blocks[:5]:
+            stamp_text = b.get("md", "").split("|")[0].strip()
+            m = re.fullmatch(r"(\d{1,2} [A-Za-z]{3} 20\d\d) \d\d:\d\d:\d\d [A-Z]+", stamp_text)
+            if m:
+                try:
+                    date = datetime.strptime(m[1], "%d %b %Y").date().isoformat()
+                    stamp = stamp_text
+                except ValueError:
+                    pass
+        for b in blocks:
+            text = b.get("md", "")
+            if b["type"] == "text" and "@" in text:
+                name = re.sub(r"<sup>.*?</sup>", "", text.splitlines()[0])
+                if re.fullmatch(r"[A-Z][\w.'-]+(?: [A-Z][\w.'-]+){1,4}", name):
+                    authors.append(name)
     for b in blocks:
         m = re.match(r"\*\*([^*\n]+)\*\*\s*\+?[\d() -]+", b.get("md", ""))
         if m and "@" in b["md"]:
@@ -36,7 +64,7 @@ def metadata(blocks):
         "institution": institution,
         "published": date,
         "original_time": stamp,
-        "authors": authors,
+        "authors": list(dict.fromkeys(authors)),
         "metadata_page": 1,
     }
 
@@ -137,22 +165,46 @@ def render(tmp, pages, pdf, pin, review):
     if not report["summary"]:
         md.append("摘要待补")
     period = re.search(r"\b([A-Z][a-z]+ 20\d\d)\b", meta["title"] or "")
+    prior = None
     for p, physical in zip(pages, pdf):
         n = p["number"]
         body = []
+        parts = []
+        checks = []
+        links = []
+        visible = list(selected(p, review))
+        current = continuation(visible)
+        if (prior and current and prior[0] == current[0]
+                and prior[1] + 1 == current[1] <= current[0][2]):
+            links.append(dict(page=n-1, block=prior[2], current_block=current[2]))
+            report["pages"][-1]["links"].append(
+                dict(page=n, block=current[2], current_block=prior[2]))
+        prior = current
         tables = []
         md.append(
             f"## PDF 第 {n} 页" + (" · 页界待核" if p["status"] == "review" else "")
         )
         if not en:
             body.append(p["text"])
+            for span in p.get("spans", []):
+                source = pages[span["page"]-1]
+                offset = 0
+                for item in source["blocks"]:
+                    value = item.get("text") or item.get("table_body") or ""
+                    lo = max(span["start"], offset)
+                    hi = min(span["end"], offset + len(value))
+                    if hi > lo:
+                        parts.append([item["block"], value[lo-offset:hi-offset], item["type"] == "table"])
+                    offset += len(value)+1
             md.append(safe(p["text"]))
         subject = ""
-        for b in selected(p, review):
+        for b in visible:
             t = b.get("md", "")
             caption = body[-1] if body else ""
             if en and b["type"] == "table" and t:
                 tables.append(b["block"])
+                parts.append([b["block"], t, True])
+                checks.extend(dict(block=b["block"], **x) for x in discrepancies(t))
                 body.append(t)
             if b["type"] in ("table", "image", "figure", "chart", "picture"):
                 fig = asset(tmp, physical, p, b, review)
@@ -164,6 +216,8 @@ def render(tmp, pages, pdf, pin, review):
                     + "（图表数值未核实）"
                 )
                 body.append(fig["description"])
+                if fig["description"]:
+                    parts.append([b["block"], fig["description"], False])
                 continue
             if not en or not t:
                 continue
@@ -175,11 +229,15 @@ def render(tmp, pages, pdf, pin, review):
                         metrics(line, subject, period[1] if period else None, n)
                     )
             body.append(t)
+            parts.append([b["block"], t, False])
             md.append(("### " if b["type"] == "heading" else "") + safe(t.lstrip("# ")))
         text = "\n".join(body).strip()
         if not text:
             md.append("本页无保留正文，详见原件。")
+        if checks:
+            md.append("分项之和与总数不符，请核查原图及统计口径。")
         report["pages"].append({
+            "parts": parts, "checks": checks, "links": links,
             "number": n, "text": text, "status": p["status"],
             "table_blocks": tables, "warnings": p["warnings"],
         })
