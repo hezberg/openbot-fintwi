@@ -1,0 +1,20 @@
+{
+  "originals": "originals",
+  "providers": {
+    "mineru": {
+      "root": "mineru",
+      "samples": "samples.json",
+      "receipts": "receipts.json",
+      "zip": "results/zips/{index:02}.zip",
+      "content": "results/content_list/{index:02}_content_list.json",
+      "full": "results/content_list/{index:02}_full.md"
+    },
+    "llamaparse": {
+      "root": "llamaparse",
+      "samples": "samples.json",
+      "receipts": "receipts.json",
+      "items": "results/items/{index:02}.json",
+      "markdown": "results/markdown/{index:02}.json"
+    }
+  }
+}

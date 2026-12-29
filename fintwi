@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export PYTHONPATH="$base/src"
+exec "${PYTHON:-python3}" -B -s -P -m fintwi "$@"
