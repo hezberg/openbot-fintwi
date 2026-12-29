@@ -44,3 +44,11 @@ class Pages(unittest.TestCase):
         r = {"file_id": "file", "byte_size": 4}
         self.assertEqual(preview([r, r], set(), {}), ["unverified", "duplicate"])
         self.assertEqual(preview([r], {"file"}, {}), ["known"])
+
+    def test_overlapping_anchors(self):
+        a,b,c = [x*50 for x in 'abc']
+        pages = miner([dict(page_idx=i,text=t,type='text')
+                       for i,t in enumerate([a,b+c])],2)
+        align(pages,[a+b,b+c])
+        self.assertEqual([p['status'] for p in pages],['review','review'])
+        self.assertEqual([p['raw'] for p in pages],[p['text'] for p in pages])

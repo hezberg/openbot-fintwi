@@ -74,9 +74,13 @@ class Pipeline(unittest.TestCase):
             index = Path(td) / "reader"
             self.assertEqual(rebuild(out, index, {digest: [1, 2]}), 2)
             self.assertEqual(search(index, "continues")[0]["page"], 2)
-            self.assertFalse(search(index, "untrusted"))
+            self.assertEqual(len(search(index, "untrusted")), 2)
+            self.assertFalse(search(index, "untrusted")[0]["metrics"])
+            self.assertFalse(search(index, "untrusted")[0]["verified"])
             self.assertEqual(len(list(out.rglob("*.png"))), 2)
             next(out.rglob("*.png")).write_bytes(b"broken")
             with self.assertRaises(ValueError):
                 rebuild(out, index, {digest: [1, 2]})
             self.assertEqual(search(index, "synthetic")[0]["page"], 1)
+            with self.assertRaises(ValueError):
+                build(*params, {})
