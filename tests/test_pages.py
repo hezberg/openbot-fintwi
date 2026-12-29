@@ -1,6 +1,5 @@
 import unittest
 
-from fintwi.feed import preview
 from fintwi.pages import align, compact, llama, miner
 
 
@@ -39,11 +38,6 @@ class Pages(unittest.TestCase):
                 llama(data, data, 2)
         with self.assertRaises(ValueError):
             miner([], 1)
-
-    def test_feed(self):
-        r = {"file_id": "file", "byte_size": 4}
-        self.assertEqual(preview([r, r], set(), {}), ["unverified", "duplicate"])
-        self.assertEqual(preview([r], {"file"}, {}), ["known"])
 
     def test_overlapping_anchors(self):
         a,b,c = [x*50 for x in 'abc']

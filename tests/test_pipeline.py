@@ -10,7 +10,7 @@ import pymupdf
 from fintwi.build import build
 from fintwi.integrity import activate
 from fintwi.layout import Layout
-from fintwi.search import authorized_image, rebuild, search
+from fintwi.search import rebuild, search
 
 
 class Pipeline(unittest.TestCase):
@@ -73,20 +73,17 @@ class Pipeline(unittest.TestCase):
                     {"summary": [{"page": 1, "quote": "unsupported", "text": "bad"}]},
                 )
             index = Path(td) / "reader"
-            self.assertEqual(rebuild(out, index, {digest: [1, 2]}), 2)
+            self.assertEqual(rebuild(out, index), 2)
             self.assertEqual(search(index, "continues")[0]["page"], 2)
             self.assertEqual(len(search(index, "untrusted")), 2)
             self.assertFalse(search(index, "untrusted")[0]["metrics"])
             self.assertFalse(search(index, "untrusted")[0]["verified"])
             self.assertEqual(len(list(out.rglob("*.png"))), 2)
-            restricted = Path(td) / "limited"
-            rebuild(out, restricted, {digest: [1]})
-            first, second = [search(index, "untrusted", page=n)[0] for n in (1, 2)]
-            img = first["figures"][0]
-            self.assertTrue(authorized_image(out, restricted, digest, 1, img))
-            self.assertIsNone(authorized_image(out, restricted, digest, 2, second["figures"][0]))
-            self.assertIsNone(authorized_image(out, restricted, digest, 1, second["figures"][0]))
-            self.assertFalse(search(restricted, "continues"))
+            for n in (1, 2):
+                hit, = search(index, "untrusted", page=n)
+                img = hit["figures"][0]
+                path = out / "documents" / hit["document"] / hit["version"] / img
+                self.assertTrue(path.read_bytes().startswith(b"\x89PNG"))
             parent = out / "documents" / digest
             current = parent / "current"
             old = current.read_text()
@@ -102,7 +99,7 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(current.read_text(), old)
             (parent / old / img).write_bytes(b"broken")
             with self.assertRaises(ValueError):
-                rebuild(out, index, {digest: [1, 2]})
+                rebuild(out, index)
             self.assertEqual(search(index, "synthetic")[0]["page"], 1)
             with self.assertRaises(ValueError):
                 build(*params, {})

@@ -1,16 +1,6 @@
 # OpenBot FinTwi
 
-PR01 为已有 PDF 与 OCR 缓存建立离线来源记录。输入需要独立核准的清单、原件、样本表、任务回执和识别结果。当前仅检查文件身份、回执状态和缓存一致性。逐页核对、卡片与搜索见下方。后续云端服务见[开发基线](ROADMAP.md)。
-
-## 先跑测试
-
-在 Linux 上使用 Python 3.12 标准库。测试在临时目录中构造两类模拟输入，无需账号。文件锁和目录描述符依赖本地文件系统。测试用的 PDF 只模拟文件边界，不用于判断文档是否可渲染。
-
-```sh
-sha256sum -c BASELINE.sha256
-PYTHONPATH=src python3 -B -m unittest discover -s tests -v
-./fintwi import --help
-```
+FinTwi 从已有 PDF 和 OCR 缓存生成可回查的研报卡片和本地 SQLite 索引。只在私有目录离线运行。见[验收台账](ACCEPTANCE.md)和[冻结路线图](ROADMAP.md)。
 
 ## 离线导入
 
@@ -61,12 +51,13 @@ PYTHONPATH=src python3 -B -m unittest discover -s tests -v
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
+sha256sum -c BASELINE.sha256
 export PYTHONPATH="$PWD/src"
 .venv/bin/python -B -m unittest discover -s tests
 .venv/bin/python -B -m fintwi.build --input "${INPUT_DIR:?}" --out "${ARCHIVE_DIR:?}" \
   --manifest "${PIN_FILE:?}" --layout "${LAYOUT_FILE:?}"
 .venv/bin/python -B -m fintwi.search rebuild --archive "$ARCHIVE_DIR" \
-  --index "${INDEX_DIR:?}" --scope "${SCOPE_FILE:?}"
+  --index "${INDEX_DIR:?}"
 .venv/bin/python -B -m fintwi.search search --index "$INDEX_DIR" "example"
 ```
 
@@ -76,27 +67,23 @@ export PYTHONPATH="$PWD/src"
 - pages.jsonl 中 raw 是识别页文本，blocks 是原块，text 是阅读顺序文本。spans 按原始物理页号和从零开始、右端不包含的字符区间回查。matched 表示与原生文字去空白后唯一匹配，ordered 只核过任务页序，review 标记页界或版面待核。原生文字只校对，不补写。
 - report.json 与 card.md 同版。阅读版保留研究文字。表格、图形默认关联整页 PNG，图形估值不进入指标。当前自动数值解析仅覆盖特定英文出口量、美元单价及同比句式。其他数字查原文。原件、原始识别和私人配置须分别备份。
 - 可选 --review 指向私有 JSON 对象。键为文档指纹，值可含 label 编目题名、summary 人工摘要数组（page、quote、text）、exclude 按页码字符串列出剔除的块序号、figures 按页号和块号以连字符连接为键。图注 description 和人工核过的 rect 以 PDF 左上角为原点，用点为单位，顺序为左、上、右、下。块号从零开始，页号从一开始。只接受有依据的摘要引文。裁图缺框、旋转或尺寸不符时保留整页。整页可能含联系方式和声明，不可直接公开。
-- feed.preview 仅供已授权的台账快照离线比对，传入行、已见文件标识集合和按指纹组织的已核验记录。没有轮询、下载、外部调用或写回。
 
-### 检索与隔离
+### 全库检索
 
-- 由管理员制作 scope 文件。它是一个 JSON 对象，键为文档指纹，值为允许的物理页号数组。空对象生成空索引。部分授权跳过待核页，没有首页权限时隐藏标题、机构、日期和关联指标。只给读者对应的只读索引，禁止把私有档案或其他权限目录一并共享。程序不提供账号认证。撤权需同时收回旧副本。
-- 检索用 --since、--until 限定 ISO 日期，--institution 精确指定机构，--doc 和 --page 限定位置，--metric 过滤指标，--limit 控制数量。搜索结果的指标属于命中页，须核对 subject、area、period 和 evidence。图片相对 documents 下的文档版本目录定位。查阅图片需要对应授权。
+- 只对允许整库读取的归档运行重建。程序按 documents 下每份报告的 current 版本建索引。读者只读查询，写入和重建由入库方执行。文件系统权限由部署方设置。
+- 本版移除 --scope 和单独的图片授权接口。旧命令会报错。不要在原有限制阅读范围的目录中重建或分发全库索引。
+- 图片位置为 `documents/<document>/<version>/<figures 中的相对路径>`。重建会校验图片和报告，检查新索引后再替换旧索引。失败保留原索引。
+- 检索用 --since、--until 限定 ISO 日期，--institution 精确指定机构，--doc 和 --page 限定位置，--metric 过滤指标，--limit 控制数量。搜索结果的指标属于命中页，须核对 subject、area、period 和 evidence。
 - 默认字面匹配。可传 --aliases 指定人工词组表，例如 {"设备订单":[["设备","equipment"],["订单","orders"]]}。同组词任选其一，各组必须在同页命中。只展开精确配置的问句。摘要不参与命中。
-- 每次重建从当前报告和图片验证开始。写入临时 SQLite 文件并检查后原子替换，失败保留旧文件。升级前为同一授权范围另建一个索引目录以便回退。不要让读者自行执行重建或选择其他索引。测试只使用合成材料。
 
-### 收尾分支升级与回退
+### 回退
 
-参见 [当前进度](STATUS.md)。先保留旧程序、归档和索引。按上述命令在新的私有目录建卡及建索引。旧版无 manifest.json，不能直接混用。失败时继续使用原程序及其原索引。
-同版程序可用 fintwi.integrity.activate(root, document, revision) 恢复已校验的归档版本，随后另建同一授权范围的索引，复查后由管理员切换。root 使用绝对 Path，后两项为文档和版本指纹。
-
-查询结果的 warnings 包含页面异常和表格 OCR 提醒。verified 为 false 的内容只供核查。受信调用方用 fintwi.search.authorized_image(root, index, document, page, name) 读取命中页的图片字节，未授权返回 None。root 和 index 必须由管理员固定，调用方不得自行传入路径。不能直接共享归档目录。
+保留旧程序和旧索引。用新目录做升级验证，失败时切回旧程序和原索引。恢复单份已校验的归档版本可调用 `fintwi.integrity.activate(root, document, revision)`，随后重建索引。root 用绝对 Path，后两项为文档和版本指纹。
 
 ### 按证据定位的搜索
 
-本分支变更了卡片和 SQLite 格式。用上面的 build 与 rebuild 命令在独立目录重建，保留旧版程序及索引供回退。不要直接用新查询程序打开旧索引。
-
+- warnings 列出页面异常和表格识别提醒。verified 为 false 的内容只供核查。
 - 原文保留在 text。parts 按阅读顺序保存块号、文字、是否表格。搜索额外识别转义百分号、全角百分号及百分比公式。仅当列名明确提供百分比单位时，为纯数字单元格添加百分比检索形式。只搜数字仍为字面搜索。
 - matches 列出同页不同出处。block 沿用原 OCR 从 0 开始的编号。Markdown 表格内 row 从首条数据行算 1，column 从左侧第一列算 1。label、heading、raw 保留行首、列头和原单元格。普通段落 excerpt 是便于定位的规范化片段，引用时回看原件。跨块短语可能仅有页级命中。
-- related_tables 仅列授权范围内的相邻续表候选。需要英文编号标题、连续分段和相同列头。checks 列出明确同单位、末列标有 total、分项均为数字的行中可能的加总不一致。舍入和非加总口径也会触发，不能据此自动改数。提示与关联均为页级结果。
-- 增补两类英文首页格式的机构、日期与署名提取，未识别时继续保留缺失状态。所有命中都需要核查，页级指标不能直接当作命中单元格的属性。
+- related_tables 列出相邻续表候选。需要英文编号标题、连续分段和相同列头。checks 列出明确同单位、末列标有 total、分项均为数字的行中可能的加总不一致。舍入和非加总口径也会触发，不能据此自动改数。提示与关联均为页级结果。
+- 所有命中都需要核查，页级指标不能直接当作命中单元格的属性。

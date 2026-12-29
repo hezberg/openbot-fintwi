@@ -1,7 +1,6 @@
-"""Build one private SQLite projection per authorized set of documents and pages."""
+"""Index all current reports in a private archive."""
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -30,47 +29,20 @@ def checked_id(value):
     return value
 
 
-def records(root, scope):
-    for doc, allowed in sorted(scope.items()):
-        if not isinstance(allowed, list) or any(
-            type(n) != int or n < 1 for n in allowed
-        ):
-            raise TypeError("invalid_scope")
-        if not allowed:
-            continue
-        parent = root / "documents" / checked_id(doc)
+def records(root):
+    for parent in sorted((root / "documents").iterdir()):
+        doc = checked_id(parent.name)
         revision = checked_id(read_stable(root, parent / "current").decode())
-        folder = parent / revision
-        report = validated(folder, revision, doc)
-        pages = report["pages"]
-        if (
-            report["document"] != doc
-            or max(allowed) > len(pages)
-            or [p["number"] for p in pages] != list(range(1, len(pages) + 1))
-        ):
-            raise ValueError("mismatched_report")
-        meta = [
-            report[k] if 1 in allowed else None
-            for k in ("label", "institution", "published")
-        ]
-        partial = len(set(allowed)) != len(pages)
-        for n in sorted(set(allowed)):
-            p = pages[n - 1]
-            if partial and p["status"] == "review":
-                continue
-            figures = []
-            for item in report["figures"]:
-                if item["page"] != n:
-                    continue
-                sha = checked_id(item["sha256"])
-                name = "images/" + sha + ".png"
-                figures.append(name)
+        report = validated(parent / revision, revision, doc)
+        for n, p in enumerate(report["pages"], 1):
+            if p["number"] != n:
+                raise ValueError("mismatched_report")
+            figures = [item["path"] for item in report["figures"] if item["page"] == n]
             metrics = []
             for m in report["metrics"]:
-                if m["page"] != n or p["status"] == "review" or 1 not in allowed:
-                    continue
                 if (
-                    p["status"] in {"ordered", "matched"}
+                    m["page"] == n
+                    and p["status"] in {"ordered", "matched"}
                     and m["evidence"] in p["text"].splitlines()
                     and m in extract_metrics(m["evidence"], m["subject"], m["period"], n)
                     and m["period"] in (report.get("title") or "")
@@ -78,15 +50,15 @@ def records(root, scope):
                 ):
                     metrics.append(m)
             parts = p.get("parts") or [[None, p["text"], False]]
-            links = [link for link in p.get("links", [])
-                     if link["page"] in allowed and
-                     (not partial or pages[link["page"]-1]["status"] != "review")]
+            links = p.get("links", [])
             checks = p.get("checks", [])
             yield (
                 doc,
                 revision,
                 n,
-                *meta,
+                report["label"],
+                report["institution"],
+                report["published"],
                 p["status"],
                 p["text"],
                 searchable(p["text"], parts),
@@ -99,9 +71,7 @@ def records(root, scope):
             )
 
 
-def rebuild(root, index, scope):
-    if not isinstance(scope, dict):
-        raise TypeError("invalid_scope")
+def rebuild(root, index):
     if index.resolve() != index.absolute() or index.resolve().is_relative_to(
         (root / "documents").resolve()
     ):
@@ -111,35 +81,21 @@ def rebuild(root, index, scope):
         with closing(sqlite3.connect(tmp)) as db:
             db.executescript(DDL)
             db.executemany(
-                "INSERT INTO pages VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", records(root, scope)
+                "INSERT INTO pages VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", records(root)
             )
             db.execute("INSERT INTO words(rowid,folded) SELECT rowid,folded FROM pages")
             db.execute("INSERT INTO words(words) VALUES('integrity-check')")
             db.commit()
             size = db.execute("SELECT count(*) FROM pages").fetchone()[0]
             if (
-                db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
+                not size
+                or db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
                 or db.execute("SELECT count(*) FROM words").fetchone()[0] != size
             ):
                 raise ValueError("invalid_index")
         tmp.chmod(0o600)
         os.replace(tmp, index / "search.db")
     return size
-
-
-def authorized_image(root, index, document, page, name):
-    """For a trusted caller with a fixed private index. No user-selected paths."""
-    uri = (index / "search.db").absolute().as_uri() + "?mode=ro&immutable=1"
-    with closing(sqlite3.connect(uri, uri=True)) as db:
-        row = db.execute("SELECT rev,figures FROM pages WHERE doc=? AND n=?",
-                         (document, page)).fetchone()
-    if not row or name not in json.loads(row[1]):
-        return None
-    folder = root / "documents" / checked_id(document) / checked_id(row[0])
-    data = read_stable(root, folder / name)
-    if name != "images/" + hashlib.sha256(data).hexdigest() + ".png":
-        raise ValueError("damaged_image")
-    return data
 
 
 def search(
@@ -250,7 +206,6 @@ def main():
     subs = parser.add_subparsers(dest="command", required=True)
     build = subs.add_parser("rebuild")
     build.add_argument("--archive", type=Path, required=True)
-    build.add_argument("--scope", type=Path, required=True)
     query = subs.add_parser("search")
     for p in (query, build):
         p.add_argument("--index", required=True, type=Path)
@@ -262,9 +217,7 @@ def main():
     query.add_argument("--page", type=int)
     args = vars(parser.parse_args())
     if args.pop("command") == "rebuild":
-        result = rebuild(
-            args["archive"], args["index"], json.loads(args["scope"].read_bytes())
-        )
+        result = rebuild(args["archive"], args["index"])
     else:
         if args["aliases"]:
             args["aliases"] = json.loads(args["aliases"].read_bytes())

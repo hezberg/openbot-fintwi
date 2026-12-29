@@ -24,7 +24,4 @@
 **/evidence/
 **/secrets/
 !/requirements.txt
-!/STATUS.md
 !/ACCEPTANCE.md
-!/KNOWN_ISSUES.md
-!/CHANGELOG.md
