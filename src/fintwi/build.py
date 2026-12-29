@@ -10,6 +10,7 @@ import zipfile
 
 import pymupdf
 
+from .cards import render
 from .layout import Layout
 from .pages import align, llama, miner
 from .registry import encode, ingest, locked_directory, publish
@@ -45,10 +46,10 @@ def parse(root,layout,pin,pdf):
     return pages
 
 
-def build(root,out,pin,layout):
+def build(root,out,pin,layout,review):
     source=verify(root,pin,layout)
     key=pin['sha256']
-    rev=digest(encode(dict(parser=1,source={k:v for k,v in pin.items() if k!='index'})))
+    rev=digest(encode(dict(parser=1,card=2,review=review,source={k:v for k,v in pin.items() if k!='index'})))
     parent=out/'documents'/key
     if parent.resolve()!=parent:
         raise ValueError('unsafe_output')
@@ -56,7 +57,7 @@ def build(root,out,pin,layout):
         target=parent/rev
         pointer=parent/'current'
         if target.exists():
-            if target.is_symlink() or not (target/'pages.jsonl').is_file():
+            if target.is_symlink() or not all((target/name).is_file() for name in ('pages.jsonl','card.md','report.json')):
                 raise ValueError('invalid_version')
             if not pointer.exists() or pointer.read_text()!=rev:
                 publish(pointer,rev.encode())
@@ -71,6 +72,7 @@ def build(root,out,pin,layout):
                 with (tmp/'pages.jsonl').open('w',encoding='utf8') as stream:
                     for p in pages:
                         stream.write(json.dumps(p,ensure_ascii=False)+'\n')
+                render(tmp,pages,pdf,pin,review)
             tmp.rename(target)
         publish(pointer,rev.encode())
         return 'created'
@@ -81,19 +83,21 @@ def main():
     parser=argparse.ArgumentParser()
     for name in ('input','manifest','out','layout','locations'):
         parser.add_argument('--'+name,type=cli_path,required=name not in ('layout','locations'))
+    parser.add_argument('--review',type=cli_path)
     args=parser.parse_args()
     root,out=args.input,args.out
     if (not root.is_dir() or root.resolve()!=root or out.resolve()!=out
             or root.is_relative_to(out) or out.is_relative_to(root)):
         parser.error('unsafe roots')
     layout=Layout(load(args.layout) if args.layout else {})
+    reviews=load(args.review) if args.review else {}
     pins=load(args.manifest)
     locations=load(args.locations) if args.locations else None
     code,rows=ingest(root,out/'sources',pins,locations,layout)
     for pin,row in zip(pins,rows):
         if 'reason' not in row:
             try:
-                row['build']=build(root,out,pin,layout)
+                row['build']=build(root,out,pin,layout,reviews.get(pin['sha256'],{}))
             except Exception as exc:
                 row['build']='failed'
                 row['error']=type(exc).__name__

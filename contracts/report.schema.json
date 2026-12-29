@@ -1,0 +1,14 @@
+{
+ "$schema":"http://json-schema.org/draft-07/schema#",
+ "type":"object",
+ "required":["document","provider","title","label","authors","institution","published","original_time","pages","metrics","figures","summary"],
+ "properties":{
+  "document":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+  "label":{"type":"string"},
+  "authors":{"type":"array","items":{"type":"string"}},
+  "pages":{"type":"array","minItems":1,"items":{"type":"object","required":["number","status","text"]}},
+  "metrics":{"type":"array","items":{"type":"object","required":["page","metric","value","area","subject","unit","period","basis","currency","evidence"]}},
+  "figures":{"type":"array","items":{"type":"object","required":["page","path","mode","block","values","sha256"]}},
+  "summary":{"type":"array","items":{"type":"object","required":["page","text","quote"]}}
+ }
+}
