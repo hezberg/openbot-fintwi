@@ -1,0 +1,25 @@
+# Deny by default. Keep runtime material and local settings outside the checkout.
+*
+!/.gitignore
+!/README.md
+!/ROADMAP.md
+!/BASELINE.sha256
+!/.python-version
+!/fintwi
+!/src/
+!/src/**/
+!/src/**/*.py
+!/tests/
+!/tests/test_*.py
+!/contracts/
+!/contracts/*.schema.json
+!/examples/
+!/examples/layout.json
+**/.*/
+**/__pycache__/
+**/private/
+**/runtime/
+**/data/
+**/fixtures/
+**/evidence/
+**/secrets/
