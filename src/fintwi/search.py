@@ -11,11 +11,13 @@ from contextlib import closing
 from pathlib import Path
 
 from .registry import locked_directory
+from .metrics import metrics as extract_metrics
+from .integrity import validated
 from .source import read_stable
 
 DDL = """
 CREATE TABLE pages(doc TEXT, rev TEXT, n INTEGER, title TEXT, institution TEXT,
- published TEXT, status TEXT, body TEXT, folded TEXT, figures TEXT, metrics TEXT,
+ published TEXT, status TEXT, body TEXT, folded TEXT, figures TEXT, metrics TEXT, warnings TEXT,
  UNIQUE(doc,n));
 CREATE VIRTUAL TABLE words USING fts5(folded,tokenize='trigram');
 """
@@ -38,7 +40,7 @@ def records(root, scope):
         parent = root / "documents" / checked_id(doc)
         revision = checked_id(read_stable(root, parent / "current").decode())
         folder = parent / revision
-        report = json.loads(read_stable(root, folder / "report.json"))
+        report = validated(folder, revision, doc)
         pages = report["pages"]
         if (
             report["document"] != doc
@@ -61,33 +63,17 @@ def records(root, scope):
                     continue
                 sha = checked_id(item["sha256"])
                 name = "images/" + sha + ".png"
-                if (
-                    item["path"] != name
-                    or hashlib.sha256(read_stable(root, folder / name)).hexdigest()
-                    != sha
-                ):
-                    raise ValueError("bad_image")
                 figures.append(name)
             metrics = []
             for m in report["metrics"]:
                 if m["page"] != n or p["status"] == "review" or 1 not in allowed:
                     continue
                 if (
-                    all(
-                        m.get(k)
-                        for k in (
-                            "subject",
-                            "area",
-                            "period",
-                            "metric",
-                            "unit",
-                            "basis",
-                            "evidence",
-                        )
-                    )
-                    and m["evidence"] in p["text"]
-                    and re.fullmatch(r"[+-]?\d+(?:\.\d+)?", m["value"])
-                    and m["value"] in m["evidence"].replace(",", "")
+                    p["status"] in {"ordered", "matched"}
+                    and m["evidence"] in p["text"].splitlines()
+                    and m in extract_metrics(m["evidence"], m["subject"], m["period"], n)
+                    and m["period"] in (report.get("title") or "")
+                    and m["subject"] in p["text"]
                 ):
                     metrics.append(m)
             yield (
@@ -100,6 +86,9 @@ def records(root, scope):
                 p["text"].casefold(),
                 json.dumps(figures),
                 json.dumps(metrics, ensure_ascii=False),
+                json.dumps(p.get("warnings", []) + (
+                    ["unverified_table_ocr"] if p.get("table_blocks") else []
+                )),
             )
 
 
@@ -115,7 +104,7 @@ def rebuild(root, index, scope):
         with closing(sqlite3.connect(tmp)) as db:
             db.executescript(DDL)
             db.executemany(
-                "INSERT INTO pages VALUES(?,?,?,?,?,?,?,?,?,?,?)", records(root, scope)
+                "INSERT INTO pages VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", records(root, scope)
             )
             db.execute("INSERT INTO words(rowid,folded) SELECT rowid,folded FROM pages")
             db.execute("INSERT INTO words(words) VALUES('integrity-check')")
@@ -129,6 +118,21 @@ def rebuild(root, index, scope):
         tmp.chmod(0o600)
         os.replace(tmp, index / "search.db")
     return size
+
+
+def authorized_image(root, index, document, page, name):
+    """For a trusted caller with a fixed private index. No user-selected paths."""
+    uri = (index / "search.db").absolute().as_uri() + "?mode=ro&immutable=1"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        row = db.execute("SELECT rev,figures FROM pages WHERE doc=? AND n=?",
+                         (document, page)).fetchone()
+    if not row or name not in json.loads(row[1]):
+        return None
+    folder = root / "documents" / checked_id(document) / checked_id(row[0])
+    data = read_stable(root, folder / name)
+    if name != "images/" + hashlib.sha256(data).hexdigest() + ".png":
+        raise ValueError("damaged_image")
+    return data
 
 
 def search(
@@ -206,6 +210,8 @@ def search(
                     "institution": row["institution"],
                     "published": row["published"],
                     "status": row["status"],
+                    "verified": False,
+                    "warnings": json.loads(row["warnings"]),
                     "snippet": row["body"][max(0, pos - 85) : pos + 175],
                     "figures": json.loads(row["figures"]),
                     "metrics": numbers,

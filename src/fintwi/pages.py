@@ -77,6 +77,11 @@ def align(pages, native):
         if len(key) >= 40 and start >= 0 and clean.find(key, start + 1) < 0:
             end = start + len(key)
             anchors[i] = (offsets[start], offsets[end - 1] + 1)
+    if any(a[1] > b[0] for a, b in pairwise(anchors.values())):
+        for p in pages:
+            p["warnings"].append("overlapping_anchors")
+            p["status"] = "review"
+        return
     # Do not split ambiguous gaps or move text past an unrelated page.
     for i in range(1, len(pages)):
         left, right = anchors.get(i - 1), anchors.get(i)

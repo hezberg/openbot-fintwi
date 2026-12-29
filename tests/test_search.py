@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from fintwi.integrity import seal
 from fintwi.search import rebuild, search
 
 
@@ -32,6 +33,9 @@ class Search(unittest.TestCase):
             ],
         }
         self.report.write_text(json.dumps(self.data))
+        for name in ("pages.jsonl", "card.md"):
+            (folder / name).write_bytes(b"test")
+        seal(folder, self.rev)
         self.index = self.base / "read"
         self.scope = {self.key: [1]}
         rebuild(self.base, self.index, self.scope)
@@ -70,3 +74,43 @@ class Search(unittest.TestCase):
         (row,) = search(self.index, "private")
         self.assertIsNone(row["title"])
         self.assertFalse(search(self.index, "Sample"))
+
+    def test_metric_evidence(self):
+        from fintwi.metrics import metrics
+        line = "**West:** export volume was 123 units (+10% yoy)"
+        self.data["title"] = "Exports August 2024"
+        self.data["pages"][0]["text"] = "Tools\n" + line
+        m = metrics(line, "Tools", "August 2024", 1)[0]
+        self.data["metrics"] = [m] + [dict(m, **change) for change in (
+            {"value": "23"}, {"unit": "USD"}, {"period": "May 2024"},
+            {"area": "East"}, {"kind": "forecast"}, {"page": 2})]
+        for status in ("matched", "review"):
+            self.data["pages"][0]["status"] = status
+            self.report.write_text(json.dumps(self.data))
+            seal(self.report.parent, self.rev)
+            rebuild(self.base, self.index, self.scope)
+            result = search(self.index, "West", metric="volume")
+            if status == "review":
+                self.assertFalse(result)
+                rebuild(self.base, self.index, {self.key: [1, 2]})
+                self.assertFalse(search(self.index, "West")[0]["metrics"])
+            else:
+                self.assertEqual(result[0]["metrics"], [m])
+
+    def test_damaged_text_cannot_replace_index(self):
+        self.data["pages"][0]["text"] = "changed"
+        self.report.write_text(json.dumps(self.data))
+        with self.assertRaises(ValueError):
+            rebuild(self.base, self.index, self.scope)
+        self.assertFalse(search(self.index, "changed"))
+        self.assertTrue(search(self.index, "Sample"))
+
+    def test_existing_reader_survives_replacement(self):
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(self.index / "search.db")) as db:
+            db.execute("BEGIN")
+            self.assertEqual(db.execute("SELECT count(*) FROM pages").fetchone(), (1,))
+            rebuild(self.base, self.index, {})
+            self.assertFalse(search(self.index, "Sample"))
+            self.assertEqual(db.execute("SELECT count(*) FROM pages").fetchone(), (1,))

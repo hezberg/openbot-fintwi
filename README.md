@@ -84,3 +84,10 @@ export PYTHONPATH="$PWD/src"
 - 检索用 --since、--until 限定 ISO 日期，--institution 精确指定机构，--doc 和 --page 限定位置，--metric 过滤指标，--limit 控制数量。搜索结果的指标属于命中页，须核对 subject、area、period 和 evidence。图片相对 documents 下的文档版本目录定位。查阅图片需要对应授权。
 - 默认字面匹配。可传 --aliases 指定人工词组表，例如 {"设备订单":[["设备","equipment"],["订单","orders"]]}。同组词任选其一，各组必须在同页命中。只展开精确配置的问句。摘要不参与命中。
 - 每次重建从当前报告和图片验证开始。写入临时 SQLite 文件并检查后原子替换，失败保留旧文件。升级前为同一授权范围另建一个索引目录以便回退。不要让读者自行执行重建或选择其他索引。测试只使用合成材料。
+
+### 收尾分支升级与回退
+
+参见 [当前进度](STATUS.md)。先保留旧程序、归档和索引。按上述命令在新的私有目录建卡及建索引。旧版无 manifest.json，不能直接混用。失败时继续使用原程序及其原索引。
+同版程序可用 fintwi.integrity.activate(root, document, revision) 恢复已校验的归档版本，随后另建同一授权范围的索引，复查后由管理员切换。root 使用绝对 Path，后两项为文档和版本指纹。
+
+查询结果的 warnings 包含页面异常和表格 OCR 提醒。verified 为 false 的内容只供核查。受信调用方用 fintwi.search.authorized_image(root, index, document, page, name) 读取命中页的图片字节，未授权返回 None。root 和 index 必须由管理员固定，调用方不得自行传入路径。不能直接共享归档目录。

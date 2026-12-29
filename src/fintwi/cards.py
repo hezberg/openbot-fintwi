@@ -7,6 +7,7 @@ from datetime import datetime
 import pymupdf
 
 from .registry import encode
+from .metrics import metrics
 
 
 def safe(text):
@@ -38,39 +39,6 @@ def metadata(blocks):
         "authors": authors,
         "metadata_page": 1,
     }
-
-
-def metrics(line, subject, period, n):
-    area = re.search(r"\*\*([^*:\n]+):\*\*", line)
-    if not (subject and period and area):
-        return []
-    found = []
-    for key, pattern, unit, currency in [
-        ("volume", r"export volume was ([\d,]+) units", "units", None),
-        ("unit_price", r"unit price was USD ([\d,]+)", "USD/unit", "USD"),
-    ]:
-        m = re.search(pattern + r" \(([+-]?\d+)% yoy", line, re.IGNORECASE)
-        if not m or not re.fullmatch(r"\d{1,3}(?:,\d{3})+|\d+", m[1]):
-            continue
-        for name, value, u in [
-            (key, m[1].replace(",", ""), unit),
-            (key + "_yoy", m[2], "%"),
-        ]:
-            found.append(
-                {
-                    "subject": subject,
-                    "area": area[1],
-                    "period": period,
-                    "page": n,
-                    "basis": "reported export",
-                    "metric": name,
-                    "value": value,
-                    "unit": u,
-                    "currency": currency,
-                    "evidence": line,
-                }
-            )
-    return found
 
 
 def selected(p, review):
@@ -136,6 +104,7 @@ def render(tmp, pages, pdf, pin, review):
     label = meta["title"] or review.get("label") or "未题名材料"
     report = dict(
         meta,
+        missing={k: "未从原文可靠识别" for k, value in meta.items() if not value},
         document=pin["sha256"],
         label=label,
         provider=pin["provider"],
@@ -162,6 +131,8 @@ def render(tmp, pages, pdf, pin, review):
             or item["quote"] not in pages[n - 1]["text"]
         ):
             raise ValueError("unsupported_summary")
+        if pages[n - 1]["status"] == "review":
+            md.append("此摘要的原文页界待核，不可直接引用。")
         md.append(f"**人工摘要 · 第 {n} 页**　" + safe(item["text"]))
     if not report["summary"]:
         md.append("摘要待补")
@@ -169,6 +140,7 @@ def render(tmp, pages, pdf, pin, review):
     for p, physical in zip(pages, pdf):
         n = p["number"]
         body = []
+        tables = []
         md.append(
             f"## PDF 第 {n} 页" + (" · 页界待核" if p["status"] == "review" else "")
         )
@@ -178,9 +150,13 @@ def render(tmp, pages, pdf, pin, review):
         subject = ""
         for b in selected(p, review):
             t = b.get("md", "")
+            caption = body[-1] if body else ""
+            if en and b["type"] == "table" and t:
+                tables.append(b["block"])
+                body.append(t)
             if b["type"] in ("table", "image", "figure", "chart", "picture"):
                 fig = asset(tmp, physical, p, b, review)
-                fig["caption"] = body[-1] if body else ""
+                fig["caption"] = caption
                 report["figures"].append(fig)
                 md.append(
                     f"![第 {n} 页图表]({fig['path']})\n\n"
@@ -203,7 +179,10 @@ def render(tmp, pages, pdf, pin, review):
         text = "\n".join(body).strip()
         if not text:
             md.append("本页无保留正文，详见原件。")
-        report["pages"].append({"number": n, "text": text, "status": p["status"]})
+        report["pages"].append({
+            "number": n, "text": text, "status": p["status"],
+            "table_blocks": tables, "warnings": p["warnings"],
+        })
     for m in report["metrics"]:
         if m["evidence"] not in report["pages"][m["page"] - 1]["text"]:
             raise ValueError("missing_metric_evidence")

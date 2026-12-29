@@ -8,8 +8,9 @@ from unittest.mock import patch
 import pymupdf
 
 from fintwi.build import build
+from fintwi.integrity import activate
 from fintwi.layout import Layout
-from fintwi.search import rebuild, search
+from fintwi.search import authorized_image, rebuild, search
 
 
 class Pipeline(unittest.TestCase):
@@ -78,7 +79,28 @@ class Pipeline(unittest.TestCase):
             self.assertFalse(search(index, "untrusted")[0]["metrics"])
             self.assertFalse(search(index, "untrusted")[0]["verified"])
             self.assertEqual(len(list(out.rglob("*.png"))), 2)
-            next(out.rglob("*.png")).write_bytes(b"broken")
+            restricted = Path(td) / "limited"
+            rebuild(out, restricted, {digest: [1]})
+            first, second = [search(index, "untrusted", page=n)[0] for n in (1, 2)]
+            img = first["figures"][0]
+            self.assertTrue(authorized_image(out, restricted, digest, 1, img))
+            self.assertIsNone(authorized_image(out, restricted, digest, 2, second["figures"][0]))
+            self.assertIsNone(authorized_image(out, restricted, digest, 1, second["figures"][0]))
+            self.assertFalse(search(restricted, "continues"))
+            parent = out / "documents" / digest
+            current = parent / "current"
+            old = current.read_text()
+            build(*params, {"label": "new edition"})
+            new = current.read_text()
+            self.assertNotEqual(old, new)
+            activate(out, digest, old)
+            self.assertEqual(current.read_text(), old)
+            self.assertTrue((parent / old / "card.md").read_text())
+            (parent / new / "card.md").write_bytes(b"broken")
+            with self.assertRaises(ValueError):
+                activate(out, digest, new)
+            self.assertEqual(current.read_text(), old)
+            (parent / old / img).write_bytes(b"broken")
             with self.assertRaises(ValueError):
                 rebuild(out, index, {digest: [1, 2]})
             self.assertEqual(search(index, "synthetic")[0]["page"], 1)

@@ -13,6 +13,7 @@ import pymupdf
 
 from .__main__ import cli_path, load
 from .cards import render
+from .integrity import seal, validated
 from .layout import Layout
 from .pages import align, llama, miner
 from .registry import encode, ingest, locked_directory, publish
@@ -60,8 +61,8 @@ def build(root, out, pin, layout, review):
     rev = digest(
         encode(
             {
-                "parser": 1,
-                "card": 2,
+                "parser": 2,
+                "card": 3,
                 "review": review,
                 "source": {k: v for k, v in pin.items() if k != "index"},
             }
@@ -79,6 +80,7 @@ def build(root, out, pin, layout, review):
                 for name in ("pages.jsonl", "card.md", "report.json")
             ):
                 raise ValueError("invalid_version")
+            validated(target, rev, key)
             if not pointer.exists() or pointer.read_text() != rev:
                 publish(pointer, rev.encode())
             return "exists"
@@ -93,6 +95,8 @@ def build(root, out, pin, layout, review):
                     for p in pages:
                         stream.write(json.dumps(p, ensure_ascii=False) + "\n")
                 render(tmp, pages, pdf, pin, review)
+            seal(tmp, rev)
+            validated(tmp, rev, key)
             tmp.rename(target)
         publish(pointer, rev.encode())
         return "created"
