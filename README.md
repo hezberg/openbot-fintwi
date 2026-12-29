@@ -1,6 +1,6 @@
 # OpenBot FinTwi
 
-PR01 为已有 PDF 与 OCR 缓存建立离线来源记录。输入需要独立核准的清单、原件、样本表、任务回执和识别结果。当前仅检查文件身份、回执状态和缓存一致性。逐页核对、卡片、搜索和云端服务见[开发基线](ROADMAP.md)。
+PR01 为已有 PDF 与 OCR 缓存建立离线来源记录。输入需要独立核准的清单、原件、样本表、任务回执和识别结果。当前仅检查文件身份、回执状态和缓存一致性。逐页核对、卡片与搜索见下方。后续云端服务见[开发基线](ROADMAP.md)。
 
 ## 先跑测试
 
@@ -53,3 +53,34 @@ PYTHONPATH=src python3 -B -m unittest discover -s tests -v
 仅调整路径时修改本地布局即可。新增兼容的回执格式时在 [layout.py](src/fintwi/layout.py) 登记字段和结果类型，同时更新来源契约、示例和合成测试。不同的文件校验逻辑放入 [source.py](src/fintwi/source.py)，登记和去重由 [registry.py](src/fintwi/registry.py) 负责。
 
 公开仓库只接收代码、通用文档和合成示例。实际报告、缓存、关联标识、指纹、配置和日志均留在仓库外。忽略规则只能降低误加文件的可能，提交前仍须逐项检查差异与历史。
+
+## PR02 至 PR04 本地流水线
+
+沿用上面的输入和私有输出。Python 3.12 环境按 requirements.txt 安装依赖。SQLite 需要 FTS5 和 trigram。下面从项目根目录运行，路径可包含空格。输出必须保存在受信任的私有目录。
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+export PYTHONPATH="$PWD/src"
+.venv/bin/python -B -m unittest discover -s tests
+.venv/bin/python -B -m fintwi.build --input "${INPUT_DIR:?}" --out "${ARCHIVE_DIR:?}" \
+  --manifest "${PIN_FILE:?}" --layout "${LAYOUT_FILE:?}"
+.venv/bin/python -B -m fintwi.search rebuild --archive "$ARCHIVE_DIR" \
+  --index "${INDEX_DIR:?}" --scope "${SCOPE_FILE:?}"
+.venv/bin/python -B -m fintwi.search search --index "$INDEX_DIR" "example"
+```
+
+### 逐页记录与卡片
+
+- sources 保存登记结果。documents 下按原件指纹和版本隔离。current 指向最近成功的版本。保留上一版，单篇失败不会切换。重试可使用只含失败项的核准清单。输入变化后须重新核准。修改处理逻辑时提升对应版本号。
+- pages.jsonl 中 raw 是识别页文本，blocks 是原块，text 是阅读顺序文本。spans 按原始物理页号和从零开始、右端不包含的字符区间回查。matched 表示与原生文字去空白后唯一匹配，ordered 只核过任务页序，review 标记页界或版面待核。原生文字只校对，不补写。
+- report.json 与 card.md 同版。阅读版保留研究文字。表格、图形默认关联整页 PNG，图形估值不进入指标。当前自动数值解析仅覆盖特定英文出口量、美元单价及同比句式。其他数字查原文。原件、原始识别和私人配置须分别备份。
+- 可选 --review 指向私有 JSON 对象。键为文档指纹，值可含 label 编目题名、summary 人工摘要数组（page、quote、text）、exclude 按页码字符串列出剔除的块序号、figures 按页号和块号以连字符连接为键。图注 description 和人工核过的 rect 以 PDF 左上角为原点，用点为单位，顺序为左、上、右、下。块号从零开始，页号从一开始。只接受有依据的摘要引文。裁图缺框、旋转或尺寸不符时保留整页。整页可能含联系方式和声明，不可直接公开。
+- feed.preview 仅供已授权的台账快照离线比对，传入行、已见文件标识集合和按指纹组织的已核验记录。没有轮询、下载、外部调用或写回。
+
+### 检索与隔离
+
+- 由管理员制作 scope 文件。它是一个 JSON 对象，键为文档指纹，值为允许的物理页号数组。空对象生成空索引。部分授权跳过待核页，没有首页权限时隐藏标题、机构、日期和关联指标。只给读者对应的只读索引，禁止把私有档案或其他权限目录一并共享。程序不提供账号认证。撤权需同时收回旧副本。
+- 检索用 --since、--until 限定 ISO 日期，--institution 精确指定机构，--doc 和 --page 限定位置，--metric 过滤指标，--limit 控制数量。搜索结果的指标属于命中页，须核对 subject、area、period 和 evidence。图片相对 documents 下的文档版本目录定位。查阅图片需要对应授权。
+- 默认字面匹配。可传 --aliases 指定人工词组表，例如 {"设备订单":[["设备","equipment"],["订单","orders"]]}。同组词任选其一，各组必须在同页命中。只展开精确配置的问句。摘要不参与命中。
+- 每次重建从当前报告和图片验证开始。写入临时 SQLite 文件并检查后原子替换，失败保留旧文件。升级前为同一授权范围另建一个索引目录以便回退。不要让读者自行执行重建或选择其他索引。测试只使用合成材料。
